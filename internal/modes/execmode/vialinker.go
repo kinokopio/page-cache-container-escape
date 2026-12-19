@@ -150,7 +150,14 @@ func (m *Mode) executeViaLinker(ctx context.Context, req core.EscapeRequest, pri
 	if ensure.CreatedPlaceholder {
 		report.Status.Warnings = append(report.Status.Warnings, fmt.Sprintf("created placeholder dynamic linker: %s", ensure.Path))
 	}
-	if err := engine.WritePageCache(ctx, sel.Selected, ensure.Path, 0, patchedInjector); err != nil {
+	preferDirect := ensure.CreatedPlaceholder
+	if !preferDirect {
+		if persistent, _, _ := targets.PlaceholderPathPersistent(ensure.Path); persistent {
+			preferDirect = true
+		}
+	}
+	writeMode, err := engine.WriteInjectorFile(ctx, sel.Selected, ensure.Path, patchedInjector, preferDirect)
+	if err != nil {
 		cause, hint := engine.ClassifyWriteError(err, "dynamic linker")
 		report.Status.Steps[0].Status = "failed"
 		report.Status.Steps[0].DurationMs = time.Since(start).Milliseconds()
@@ -164,16 +171,21 @@ func (m *Mode) executeViaLinker(ctx context.Context, req core.EscapeRequest, pri
 		return report, &core.ExitError{Code: core.ExitFailure, Message: cause, Hint: hint, Err: err}
 	}
 	report.Status.Steps[0].Status = "succeeded"
+	dest := ensure.Path + " page cache"
+	if writeMode == "direct" {
+		dest = ensure.Path
+	}
 	if ensure.CreatedPlaceholder {
-		report.Status.Steps[0].Summary = fmt.Sprintf("created placeholder and wrote injector (%d bytes) to %s page cache", len(patchedInjector), ensure.Path)
+		report.Status.Steps[0].Summary = fmt.Sprintf("created placeholder and wrote injector (%d bytes) to %s", len(patchedInjector), dest)
 	} else {
-		report.Status.Steps[0].Summary = fmt.Sprintf("wrote injector (%d bytes) to %s page cache", len(patchedInjector), ensure.Path)
+		report.Status.Steps[0].Summary = fmt.Sprintf("wrote injector (%d bytes) to %s", len(patchedInjector), dest)
 	}
 	report.Status.Steps[0].DurationMs = time.Since(start).Milliseconds()
 	report.Status.Steps[0].Details = map[string]any{
 		"path":               ensure.Path,
 		"bytesWritten":       len(patchedInjector),
 		"createdPlaceholder": ensure.CreatedPlaceholder,
+		"writeMode":          writeMode,
 		"primitive":          sel.Selected.Name(),
 	}
 

@@ -98,7 +98,7 @@ pcce restart --preflight
 - DirtyWrap 需要内核存在 CVE-2026-145930 且 `tls` 模块可用
 - Copy Fail 需要内核存在 CVE-2026-31431 且 AF_ALG `authencesn` 可用
 - restart 需要宿主机 runc 动态链接；静态 runc 请用 exec 模式
-- 旧内核（< 6.5）DirtyWrap 走 race 路径，写 13KB injector 需要数分钟
+- 旧内核（< 6.5）DirtyWrap 走 race 路径较慢；如果必须通过 page cache 写 13KB injector（例如覆写镜像自带的只读 ld.so）需要数分钟。新建的可写 placeholder 会直接用普通 write 写入 injector，不需要走 race 路径，速度很快
 - loader-assisted 路线请用手动 `kubectl exec` 触发，或给 `livenessProbe exec` 设置 `timeoutSeconds >= 30`；默认 1 秒超时可能打断 injector 写入
 - 容器不需要 privileged、hostPID、hostNetwork 或额外 capabilities
 
