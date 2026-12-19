@@ -1,23 +1,12 @@
-//go:build linux
-
 package main
 
 import (
-	"fmt"
 	"os"
+
+	"page-cache-container-escape/internal/cli"
+	"page-cache-container-escape/internal/cmdutil"
 )
 
 func main() {
-	opts, err := parseOptions(os.Args[1:])
-	if err == nil {
-		err = validateOptions(opts)
-	}
-	if err == nil {
-		err = run(opts)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[-] %v\n\n", err)
-		usage()
-		os.Exit(1)
-	}
+	os.Exit(cli.Execute(os.Args[1:], cmdutil.SystemIOStreams()))
 }

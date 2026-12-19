@@ -15,7 +15,8 @@ endif
 endif
 
 CMD_DIR      := ./cmd/pcce
-INJECTOR_BIN := cmd/pcce/injector-amd64.bin
+INJECTOR_SRC := injector/injector.c
+INJECTOR_BIN := internal/injector/assets/linux_amd64/injector.bin
 PCCE_BIN     := pcce
 GO_BUILD_FLAGS ?= -trimpath -buildvcs=false
 GO_LDFLAGS     ?= -s -w
@@ -24,11 +25,14 @@ GO_LDFLAGS     ?= -s -w
 
 all: $(INJECTOR_BIN) $(PCCE_BIN)
 
-$(INJECTOR_BIN): injector.c
+pcce: $(PCCE_BIN)
+
+$(INJECTOR_BIN): $(INJECTOR_SRC)
 	mkdir -p $(dir $@)
-	$(CC) -c -O2 -fPIC -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -o injector.o injector.c
-	$(LD) -N -shared -nostdlib -e _start -o $@ injector.o
-	rm -f injector.o
+	@mkdir -p $(dir $(INJECTOR_SRC))
+	$(CC) -c -O2 -fPIC -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -o injector/injector.o $(INJECTOR_SRC)
+	$(LD) -N -shared -nostdlib -e _start -o $@ injector/injector.o
+	rm -f injector/injector.o
 
 $(PCCE_BIN): $(INJECTOR_BIN)
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(GO_BUILD_FLAGS) -ldflags='$(GO_LDFLAGS)' -o $@ $(CMD_DIR)
@@ -71,4 +75,4 @@ check-artifacts:
 	@echo "[+] Artifact checks complete"
 
 clean:
-	rm -f injector.o $(INJECTOR_BIN) $(PCCE_BIN)
+	rm -f injector/injector.o $(INJECTOR_BIN) $(PCCE_BIN)
