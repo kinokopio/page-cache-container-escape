@@ -4,5 +4,8 @@ package injector
 
 import _ "embed"
 
-//go:embed assets/linux_amd64/injector.bin
-var embeddedBinary []byte
+//go:embed assets/linux_amd64/injector_dirtywrap.bin
+var embeddedDirtyWrap []byte
+
+//go:embed assets/linux_amd64/injector_copyfail.bin
+var embeddedCopyFail []byte

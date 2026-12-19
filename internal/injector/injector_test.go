@@ -12,10 +12,17 @@ func TestPatchWritesPayloadLengthAndBytes(t *testing.T) {
 		t.Skip("injector binary not embedded")
 	}
 	payload := []byte("#!/bin/sh\necho ok\n")
-	patched, err := Patch(payload)
-	if err != nil {
-		t.Fatalf("Patch returned error: %v", err)
+	for _, primitive := range []string{PrimitiveDirtyWrap, PrimitiveCopyFail} {
+		patched, err := PatchForPrimitive(primitive, payload)
+		if err != nil {
+			t.Fatalf("PatchForPrimitive(%s) returned error: %v", primitive, err)
+		}
+		checkPatched(t, patched, payload)
 	}
+}
+
+func checkPatched(t *testing.T, patched, payload []byte) {
+	t.Helper()
 
 	marker := []byte(PayloadMarker)
 	offset := bytes.Index(patched, marker)
@@ -51,14 +58,19 @@ func TestEmbeddedInjectorVerifies(t *testing.T) {
 	if !Supported() {
 		t.Skip("injector binary not embedded")
 	}
-	res := Verify()
+	res := VerifyAll()
 	if !res.Valid {
 		t.Fatalf("embedded injector failed verification: %v", res.Errors)
 	}
-	if res.LoadSegments != 1 {
-		t.Fatalf("LOAD segments = %d, want 1", res.LoadSegments)
+	if len(res.Variants) != 2 {
+		t.Fatalf("variants = %d, want 2", len(res.Variants))
 	}
-	if res.PayloadLength != 0 {
-		t.Fatalf("payload length = %d, want 0", res.PayloadLength)
+	for _, v := range res.Variants {
+		if v.LoadSegments != 1 {
+			t.Fatalf("%s LOAD segments = %d, want 1", v.Primitive, v.LoadSegments)
+		}
+		if v.PayloadLength != 0 {
+			t.Fatalf("%s payload length = %d, want 0", v.Primitive, v.PayloadLength)
+		}
 	}
 }

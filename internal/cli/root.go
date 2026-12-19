@@ -48,7 +48,7 @@ func NewRoot(rt *cmdutil.Runtime) *cobra.Command {
 	root.SetIn(rt.Streams.In)
 
 	root.PersistentFlags().StringVarP(&rt.Global.Output, "output", "o", output.FormatText, "output format: text, json, or yaml")
-	root.PersistentFlags().StringVar(&rt.Global.Color, "color", output.ColorAuto, "color output: auto, always, or never")
+	root.PersistentFlags().StringVar(&rt.Global.Color, "color", output.ColorAlways, "color output: auto, always, or never (default always)")
 	root.PersistentFlags().CountVarP(&rt.Global.Verbose, "verbose", "v", "increase output verbosity (repeatable)")
 	root.PersistentFlags().BoolVar(&rt.Global.DryRun, "dry-run", false, "plan the escape without writing page cache")
 

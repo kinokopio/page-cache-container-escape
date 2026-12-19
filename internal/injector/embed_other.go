@@ -2,4 +2,7 @@
 
 package injector
 
-var embeddedBinary []byte
+var (
+	embeddedDirtyWrap []byte
+	embeddedCopyFail  []byte
+)

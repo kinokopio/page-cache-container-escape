@@ -197,6 +197,17 @@ type VersionReport struct {
 	} `json:"status"`
 }
 
+type InjectorVariantStatus struct {
+	Primitive     string   `json:"primitive"`
+	Valid         bool     `json:"valid"`
+	Size          int      `json:"size"`
+	MarkerOffset  int      `json:"markerOffset"`
+	PayloadLength uint64   `json:"payloadLength"`
+	LoadSegments  int      `json:"loadSegments"`
+	ELFType       string   `json:"elfType,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
+}
+
 type InjectorVerifyReport struct {
 	TypeMeta
 	Spec struct {
@@ -204,13 +215,9 @@ type InjectorVerifyReport struct {
 		Platform string `json:"platform"`
 	} `json:"spec"`
 	Status struct {
-		Valid         bool     `json:"valid"`
-		Size          int      `json:"size"`
-		MarkerOffset  int      `json:"markerOffset"`
-		PayloadLength uint64   `json:"payloadLength"`
-		LoadSegments  int      `json:"loadSegments"`
-		ELFType       string   `json:"elfType,omitempty"`
-		Errors        []string `json:"errors,omitempty"`
+		Valid    bool                    `json:"valid"`
+		Variants []InjectorVariantStatus `json:"variants"`
+		Errors   []string                `json:"errors,omitempty"`
 	} `json:"status"`
 }
 

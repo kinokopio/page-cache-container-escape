@@ -63,7 +63,7 @@ kubectl exec <pod> -- /bin/sh -c true
 | `--via-linker` | 强制使用 loader-assisted exec 路线 |
 | `--dry-run` | 只输出计划 |
 | `-o, --output` | `text`（默认）、`json`、`yaml` |
-| `--color` | `auto`（默认）、`always`、`never` |
+| `--color` | `always`（默认，彩色 + emoji 图标）、`auto`、`never`；`json`/`yaml` 输出始终无颜色 |
 | `-v` | 输出详细诊断 |
 
 示例：
@@ -98,8 +98,9 @@ pcce restart --preflight
 - DirtyWrap 需要内核存在 CVE-2026-145930 且 `tls` 模块可用
 - Copy Fail 需要内核存在 CVE-2026-31431 且 AF_ALG `authencesn` 可用
 - restart 需要宿主机 runc 动态链接；静态 runc 请用 exec 模式
-- 旧内核（< 6.5）DirtyWrap 走 race 路径较慢；如果必须通过 page cache 写 13KB injector（例如覆写镜像自带的只读 ld.so）需要数分钟。新建的可写 placeholder 会直接用普通 write 写入 injector，不需要走 race 路径，速度很快
+- 旧内核（< 6.5）DirtyWrap 走 race 路径较慢；如果必须通过 page cache 写 injector（例如覆写镜像自带的只读 ld.so）会耗时较长（DirtyWrap 变体约 5.4KB，已按原语拆分并裁剪 ELF 头）。新建的可写 placeholder 会直接用普通 write 写入 injector，不需要走 race 路径，速度很快
 - loader-assisted 路线请用手动 `kubectl exec` 触发，或给 `livenessProbe exec` 设置 `timeoutSeconds >= 30`；默认 1 秒超时可能打断 injector 写入
+- `--cmd` 生成的 payload 上限约 1KB；超长命令请写成脚本后在 `--cmd` 中调用该脚本
 - 容器不需要 privileged、hostPID、hostNetwork 或额外 capabilities
 
 ## 恢复

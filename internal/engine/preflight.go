@@ -108,7 +108,7 @@ func preflightExec(report *pccev1alpha1.PreflightReport, sel *Selection, selErr 
 
 	routeFact := pccev1alpha1.PreflightFact{Name: "Exec route", Value: "direct", Detail: "dynamic linker present"}
 	var execWarnings []string
-	linkerReports := targets.InspectLinkerCandidates(len(injector.Binary()))
+	linkerReports := targets.InspectLinkerCandidates(injector.MaxBinarySize())
 	if _, usable := targets.FindUsableLinker(linkerReports); !usable {
 		if path, canCreate := targets.CanCreatePlaceholder(linkerReports); canCreate {
 			routeFact = pccev1alpha1.PreflightFact{Name: "Exec route", Value: "loader-assisted", Detail: "runtime placeholder: " + path}
@@ -156,7 +156,7 @@ func preflightExec(report *pccev1alpha1.PreflightReport, sel *Selection, selErr 
 func preflightRestart(report *pccev1alpha1.PreflightReport, sel *Selection, selErr error, opts PreflightOptions, cmd string, pid int) (*pccev1alpha1.PreflightReport, error) {
 	autoRestore := opts.AutoRestore
 	payloadBytes := payload.Bash(payload.Command(cmd, autoRestore))
-	injectorSize := len(injector.Binary())
+	injectorSize := injector.MaxBinarySize()
 	if injectorSize == 0 {
 		report.Status.Facts = []pccev1alpha1.PreflightFact{primitiveFact(sel)}
 		report.Status.Verdict = "not viable"

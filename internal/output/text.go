@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"page-cache-container-escape/internal/core"
@@ -36,10 +35,18 @@ func (p *palette) color(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-func (p *palette) info(s string) string    { return p.color("36", s) }
-func (p *palette) success(s string) string { return p.color("32", s) }
-func (p *palette) warning(s string) string { return p.color("33", s) }
-func (p *palette) failure(s string) string { return p.color("31", s) }
+func (p *palette) info(s string) string     { return p.color("1;36", s) }
+func (p *palette) softInfo(s string) string { return p.color("36", s) }
+func (p *palette) accent(s string) string   { return p.color("1;35", s) }
+func (p *palette) success(s string) string  { return p.color("1;32", s) }
+func (p *palette) warning(s string) string  { return p.color("1;33", s) }
+func (p *palette) failure(s string) string  { return p.color("1;31", s) }
+func (p *palette) bold(s string) string     { return p.color("1", s) }
+
+func (t *textRenderer) tagInfo() string    { return t.palette.info("[*]") }
+func (t *textRenderer) tagSuccess() string { return t.palette.success("[+]") }
+func (t *textRenderer) tagFailure() string { return t.palette.failure("[-]") }
+func (t *textRenderer) tagWarning() string { return t.palette.warning("[!]") }
 
 type textRenderer struct {
 	opts    Options
@@ -71,27 +78,114 @@ func (t *textRenderer) Render(report any) error {
 	}
 }
 
+// --- ANSI-aware table writer (tabwriter counts ANSI bytes as width). ---
+
+func visibleWidth(s string) int {
+	width := 0
+	inEsc := false
+	for _, r := range s {
+		if r == '\x1b' {
+			inEsc = true
+			continue
+		}
+		if inEsc {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+				inEsc = false
+			}
+			continue
+		}
+		if r == '\ufe0f' || (r >= 0x0300 && r <= 0x036f) {
+			continue
+		}
+		if isWideRune(r) {
+			width += 2
+		} else {
+			width++
+		}
+	}
+	return width
+}
+
+func isWideRune(r rune) bool {
+	return (r >= 0x1F000 && r <= 0x1FAFF) ||
+		(r >= 0x2600 && r <= 0x27BF) ||
+		(r >= 0x2E80 && r <= 0xA4CF) ||
+		(r >= 0xAC00 && r <= 0xD7A3) ||
+		(r >= 0xF900 && r <= 0xFAFF) ||
+		(r >= 0xFE30 && r <= 0xFE4F) ||
+		(r >= 0xFF00 && r <= 0xFF60) ||
+		(r >= 0xFFE0 && r <= 0xFFE6)
+}
+
 func writeTable(w io.Writer, indent string, rows [][]string) {
 	if len(rows) == 0 {
 		return
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	cols := 0
 	for _, row := range rows {
-		// Trim trailing empty cells so lines never have trailing tabs/spaces.
+		if len(row) > cols {
+			cols = len(row)
+		}
+	}
+	widths := make([]int, cols)
+	for _, row := range rows {
+		for i, cell := range row {
+			if cw := visibleWidth(cell); cw > widths[i] {
+				widths[i] = cw
+			}
+		}
+	}
+	for _, row := range rows {
 		last := len(row) - 1
 		for last > 0 && row[last] == "" {
 			last--
 		}
-		fmt.Fprint(tw, indent)
+		var b strings.Builder
+		b.WriteString(indent)
 		for i := 0; i <= last; i++ {
-			if i > 0 {
-				fmt.Fprint(tw, "\t")
+			cell := row[i]
+			b.WriteString(cell)
+			if i < last {
+				pad := widths[i] - visibleWidth(cell) + 2
+				if pad < 1 {
+					pad = 1
+				}
+				b.WriteString(strings.Repeat(" ", pad))
 			}
-			fmt.Fprint(tw, row[i])
 		}
-		fmt.Fprintln(tw)
+		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 	}
-	_ = tw.Flush()
+}
+
+func probeTableRows(p *palette, probes []pccev1alpha1.ProbeEntry) [][]string {
+	rows := make([][]string, 0, len(probes))
+	for _, probe := range probes {
+		name := p.bold(probe.Name)
+		var status string
+		switch strings.ToLower(probe.Status) {
+		case "available":
+			status = p.success("[+] ✅ available")
+		case "unavailable":
+			status = p.failure("[-] ❌ unavailable")
+		case "error":
+			status = p.warning("[!] ⚠️ error")
+		default:
+			status = p.softInfo("[*] ⏳ " + probe.Status)
+		}
+		detail := probe.Detail
+		if detail != "" {
+			switch strings.ToLower(probe.Status) {
+			case "available":
+				detail = p.softInfo(detail)
+			case "unavailable", "error":
+				detail = p.failure(detail)
+			default:
+				detail = p.softInfo(detail)
+			}
+		}
+		rows = append(rows, []string{name, status, detail})
+	}
+	return rows
 }
 
 func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) error {
@@ -99,7 +193,7 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 	if r.Spec.DryRun {
 		title += " (dry run)"
 	}
-	fmt.Fprintf(w, "%s: %s\n", t.palette.info("Escape"), title)
+	fmt.Fprintf(w, "%s 🚀 %s: %s\n", t.tagInfo(), t.palette.info("Escape"), t.palette.accent(title))
 
 	primitive := "none available"
 	if r.Spec.PrimitiveSelected != "" {
@@ -110,47 +204,71 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 	} else if r.Spec.Primitive != "" {
 		primitive = "none available (" + r.Spec.Primitive + ")"
 	}
-	fmt.Fprintf(w, "  Primitive: %s\n", primitive)
+	if r.Spec.PrimitiveSelected != "" {
+		fmt.Fprintf(w, "  %s ⚡ %s %s\n", t.tagSuccess(), t.palette.info("Primitive:"), t.palette.success(primitive))
+	} else {
+		fmt.Fprintf(w, "  %s ⚡ %s %s\n", t.tagFailure(), t.palette.info("Primitive:"), t.palette.failure(primitive))
+	}
 	if r.Spec.Target != "" {
-		fmt.Fprintf(w, "  Target: %s\n", r.Spec.Target)
+		fmt.Fprintf(w, "  %s 🎯 %s %s\n", t.tagInfo(), t.palette.info("Target:"), t.palette.accent(r.Spec.Target))
 	}
 	if r.Spec.Entrypoint != "" {
-		fmt.Fprintf(w, "  Entrypoint: %s\n", r.Spec.Entrypoint)
+		fmt.Fprintf(w, "  %s 🚪 %s %s\n", t.tagInfo(), t.palette.info("Entrypoint:"), t.palette.accent(r.Spec.Entrypoint))
 	}
 	if r.Spec.LinkerTarget != "" {
-		fmt.Fprintf(w, "  Linker target: %s\n", r.Spec.LinkerTarget)
+		fmt.Fprintf(w, "  %s 🔗 %s %s\n", t.tagInfo(), t.palette.info("Linker target:"), t.palette.accent(r.Spec.LinkerTarget))
 	}
 	if r.Spec.Payload != "" {
-		fmt.Fprintf(w, "  Payload: %s\n", r.Spec.Payload)
+		fmt.Fprintf(w, "  %s 💣 %s %s\n", t.tagInfo(), t.palette.info("Payload:"), t.palette.accent(r.Spec.Payload))
 	}
 	if r.Spec.Restore != "" {
-		fmt.Fprintf(w, "  Restore: %s\n", r.Spec.Restore)
+		fmt.Fprintf(w, "  %s ♻️  %s %s\n", t.tagInfo(), t.palette.info("Restore:"), t.palette.softInfo(r.Spec.Restore))
 	}
 
 	if len(r.Spec.Probes) > 0 {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "Probe")
-		rows := make([][]string, 0, len(r.Spec.Probes))
-		for _, p := range r.Spec.Probes {
-			rows = append(rows, []string{p.Name, p.Status, p.Detail})
-		}
-		writeTable(w, "  ", rows)
+		fmt.Fprintf(w, "%s 🔍 %s\n", t.tagInfo(), t.palette.info("Probe"))
+		writeTable(w, "  ", probeTableRows(t.palette, r.Spec.Probes))
 	}
 
 	if len(r.Status.Steps) > 0 {
 		fmt.Fprintln(w)
 		section := "Steps"
+		icon := "🛠️"
 		if r.Spec.DryRun {
 			section = "Plan"
+			icon = "📋"
 		}
-		fmt.Fprintln(w, section)
+		fmt.Fprintf(w, "%s %s %s\n", t.tagInfo(), icon, t.palette.info(section))
 		for _, step := range r.Status.Steps {
-			line := fmt.Sprintf("  %d/%d %s", step.Index, step.Total, step.Title)
-			if step.Status != "" && step.Status != "succeeded" && step.Status != "pending" {
-				switch step.Status {
+			stepStatus := strings.ToLower(step.Status)
+			var stepIcon, stepTag string
+			switch stepStatus {
+			case "succeeded":
+				stepIcon = t.palette.success("✅")
+				stepTag = t.tagSuccess()
+			case "failed":
+				stepIcon = t.palette.failure("❌")
+				stepTag = t.tagFailure()
+			case "skipped":
+				stepIcon = t.palette.warning("⏭️")
+				stepTag = t.tagWarning()
+			case "pending":
+				stepIcon = t.palette.softInfo("⏳")
+				stepTag = t.tagInfo()
+			case "running":
+				stepIcon = t.palette.softInfo("🔄")
+				stepTag = t.tagInfo()
+			default:
+				stepIcon = t.palette.softInfo("•")
+				stepTag = t.tagInfo()
+			}
+			line := fmt.Sprintf("  %s %s %s %s", stepTag, stepIcon, t.palette.softInfo(fmt.Sprintf("%d/%d", step.Index, step.Total)), t.palette.bold(step.Title))
+			if stepStatus != "" && stepStatus != "succeeded" && stepStatus != "pending" {
+				switch stepStatus {
 				case "failed":
 					line += "  " + t.palette.failure(step.Status)
-				case "skipped", "pending", "running":
+				case "skipped", "running":
 					line += "  " + t.palette.warning(step.Status)
 				default:
 					line += "  " + step.Status
@@ -158,7 +276,7 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 			}
 			fmt.Fprintln(w, line)
 			if step.Summary != "" {
-				fmt.Fprintf(w, "      %s\n", step.Summary)
+				fmt.Fprintf(w, "      ↳ %s\n", t.palette.softInfo(step.Summary))
 			}
 		}
 	}
@@ -166,15 +284,32 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 	if r.Status.State != "" {
 		fmt.Fprintln(w)
 		state := r.Status.State
+		icon := "📌"
+		coloredState := state
 		switch state {
 		case "failed":
-			state = t.palette.failure(state)
-		case "armed", "triggered", "not executed":
-			state = t.palette.success(state)
+			icon = "❌"
+			coloredState = t.palette.failure(state)
+		case "armed":
+			icon = "🚀"
+			coloredState = t.palette.success(state)
+		case "triggered":
+			icon = "💥"
+			coloredState = t.palette.warning(state)
+		case "not executed":
+			icon = "📝"
+			coloredState = t.palette.softInfo(state)
 		default:
-			state = t.palette.info(state)
+			coloredState = t.palette.info(state)
 		}
-		fmt.Fprintf(w, "%s: %s\n", t.palette.info("Status"), state)
+		stateTag := t.tagInfo()
+		switch state {
+		case "armed", "triggered":
+			stateTag = t.tagSuccess()
+		case "failed":
+			stateTag = t.tagFailure()
+		}
+		fmt.Fprintf(w, "%s %s %s %s\n", stateTag, icon, t.palette.info("Status:"), coloredState)
 		if r.Status.FailedStep > 0 || r.Status.FailedTitle != "" {
 			total := 0
 			for _, s := range r.Status.Steps {
@@ -184,28 +319,28 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 				}
 			}
 			if total > 0 {
-				fmt.Fprintf(w, "  Failed step: %d/%d %s\n", r.Status.FailedStep, total, r.Status.FailedTitle)
+				fmt.Fprintf(w, "  %s ❌ %s %d/%d %s\n", t.tagFailure(), t.palette.failure("Failed step:"), r.Status.FailedStep, total, r.Status.FailedTitle)
 			} else if r.Status.FailedTitle != "" {
-				fmt.Fprintf(w, "  Failed step: %s\n", r.Status.FailedTitle)
+				fmt.Fprintf(w, "  %s ❌ %s %s\n", t.tagFailure(), t.palette.failure("Failed step:"), r.Status.FailedTitle)
 			}
 		}
 		if r.Status.Cause != "" {
-			fmt.Fprintf(w, "  Cause: %s\n", r.Status.Cause)
+			fmt.Fprintf(w, "  %s 🧨 %s %s\n", t.tagFailure(), t.palette.failure("Cause:"), r.Status.Cause)
 		}
 		if r.Status.Hint != "" {
-			fmt.Fprintf(w, "  Hint: %s\n", r.Status.Hint)
+			fmt.Fprintf(w, "  %s 💡 %s %s\n", t.tagInfo(), t.palette.info("Hint:"), t.palette.softInfo(r.Status.Hint))
 		}
 		for _, warning := range r.Status.Warnings {
-			fmt.Fprintf(w, "  %s %s\n", t.palette.warning("Warning:"), warning)
+			fmt.Fprintf(w, "  %s ⚠️  %s %s\n", t.tagWarning(), t.palette.warning("Warning:"), t.palette.warning(warning))
 		}
 		for _, errLine := range r.Status.Errors {
-			fmt.Fprintf(w, "  Error: %s\n", errLine)
+			fmt.Fprintf(w, "  %s ⛔ %s %s\n", t.tagFailure(), t.palette.failure("Error:"), errLine)
 		}
 		for _, line := range r.Status.Next {
-			fmt.Fprintf(w, "  %s\n", line)
+			fmt.Fprintf(w, "  %s ▶ %s\n", t.tagInfo(), t.palette.softInfo(line))
 		}
 		if r.Status.Restore != "" {
-			fmt.Fprintf(w, "  Restore: %s\n", r.Status.Restore)
+			fmt.Fprintf(w, "  %s ♻️  %s %s\n", t.tagSuccess(), t.palette.info("Restore:"), t.palette.success(r.Status.Restore))
 		}
 	}
 
@@ -213,44 +348,105 @@ func (t *textRenderer) renderEscape(w io.Writer, r *pccev1alpha1.EscapeReport) e
 	return nil
 }
 
+func factEmoji(name string) string {
+	switch name {
+	case "Primitive":
+		return "⚡"
+	case "Exec target":
+		return "🎯"
+	case "Exec route":
+		return "🛣️"
+	case "Entrypoint":
+		return "🚪"
+	case "Linker":
+		return "🔗"
+	case "Restart trigger":
+		return "🔄"
+	case "Privilege path":
+		return "🛡️"
+	default:
+		return "•"
+	}
+}
+
+func (t *textRenderer) colorFactValue(value string) string {
+	v := strings.ToLower(value)
+	switch {
+	case strings.Contains(v, "blocked"), strings.Contains(v, "unavailable"), strings.Contains(v, "error"), strings.Contains(v, "invalid"):
+		return t.palette.failure(value)
+	case strings.Contains(v, "placeholder"), strings.Contains(v, "required"), strings.Contains(v, "uncertain"), strings.Contains(v, "ephemeral"):
+		return t.palette.warning(value)
+	case strings.Contains(v, "usable"), strings.Contains(v, "available"), strings.Contains(v, "patchable"),
+		strings.Contains(v, "not required"), strings.Contains(v, "creatable"), strings.Contains(v, "writable"), strings.Contains(v, "loader-assisted"):
+		return t.palette.success(value)
+	default:
+		return t.palette.accent(value)
+	}
+}
+
 func (t *textRenderer) renderPreflight(w io.Writer, r *pccev1alpha1.PreflightReport) error {
-	fmt.Fprintf(w, "%s: %s escape\n", t.palette.info("Preflight"), r.Spec.Mode)
+	fmt.Fprintf(w, "%s 🛫 %s: %s\n", t.tagInfo(), t.palette.info("Preflight"), t.palette.accent(r.Spec.Mode+" escape"))
 	if len(r.Status.Facts) > 0 {
 		rows := make([][]string, 0, len(r.Status.Facts))
 		for _, f := range r.Status.Facts {
-			rows = append(rows, []string{f.Name, f.Value, f.Detail})
+			tag := t.tagInfo()
+			v := strings.ToLower(f.Value)
+			switch {
+			case strings.Contains(v, "blocked"), strings.Contains(v, "unavailable"), strings.Contains(v, "error"), strings.Contains(v, "invalid"):
+				tag = t.tagFailure()
+			case strings.Contains(v, "placeholder"), strings.Contains(v, "required"), strings.Contains(v, "uncertain"), strings.Contains(v, "ephemeral"):
+				tag = t.tagWarning()
+			case strings.Contains(v, "usable"), strings.Contains(v, "available"), strings.Contains(v, "patchable"),
+				strings.Contains(v, "not required"), strings.Contains(v, "creatable"), strings.Contains(v, "writable"), strings.Contains(v, "loader-assisted"):
+				tag = t.tagSuccess()
+			}
+			name := fmt.Sprintf("%s %s %s", tag, factEmoji(f.Name), t.palette.bold(f.Name))
+			value := t.colorFactValue(f.Value)
+			detail := ""
+			if f.Detail != "" {
+				detail = t.palette.softInfo(f.Detail)
+			}
+			rows = append(rows, []string{name, value, detail})
 		}
 		writeTable(w, "  ", rows)
 	}
 	fmt.Fprintln(w)
 
 	verdict := r.Status.Verdict
+	icon := "📌"
+	verdictTag := t.tagInfo()
 	switch verdict {
 	case "viable":
+		icon = "✅"
+		verdictTag = t.tagSuccess()
 		verdict = t.palette.success(verdict)
 	case "viable with warnings":
+		icon = "⚠️"
+		verdictTag = t.tagWarning()
 		verdict = t.palette.warning(verdict)
 	case "not viable":
+		icon = "❌"
+		verdictTag = t.tagFailure()
 		verdict = t.palette.failure(verdict)
 	}
-	fmt.Fprintf(w, "Verdict: %s\n", verdict)
+	fmt.Fprintf(w, "%s %s %s %s\n", verdictTag, icon, t.palette.info("Verdict:"), verdict)
 	if r.Status.Mode != "" {
-		fmt.Fprintf(w, "  Mode: %s\n", r.Status.Mode)
+		fmt.Fprintf(w, "  %s 🧭 %s %s\n", t.tagInfo(), t.palette.info("Mode:"), t.palette.accent(r.Status.Mode))
 	}
 	for _, warning := range r.Status.Warnings {
-		fmt.Fprintf(w, "  %s %s\n", t.palette.warning("Warning:"), warning)
+		fmt.Fprintf(w, "  %s ⚠️  %s %s\n", t.tagWarning(), t.palette.warning("Warning:"), t.palette.warning(warning))
 	}
 	for _, blocker := range r.Status.Blockers {
-		fmt.Fprintf(w, "  %s %s\n", t.palette.failure("Blocker:"), blocker)
+		fmt.Fprintf(w, "  %s ⛔ %s %s\n", t.tagFailure(), t.palette.failure("Blocker:"), t.palette.failure(blocker))
 	}
 	if len(r.Status.Details) > 0 {
-		fmt.Fprintln(w, "  Details:")
+		fmt.Fprintf(w, "  %s 📋 %s\n", t.tagInfo(), t.palette.info("Details:"))
 		for _, d := range r.Status.Details {
-			fmt.Fprintf(w, "    %s\n", d)
+			fmt.Fprintf(w, "    • %s\n", t.palette.softInfo(d))
 		}
 	}
 	if r.Status.Hint != "" {
-		fmt.Fprintf(w, "  Hint: %s\n", r.Status.Hint)
+		fmt.Fprintf(w, "  %s 💡 %s %s\n", t.tagInfo(), t.palette.info("Hint:"), t.palette.softInfo(r.Status.Hint))
 	}
 	t.renderDiagnostics(w, r.Status.Diagnostics)
 	return nil
@@ -261,59 +457,62 @@ func (t *textRenderer) renderProbe(w io.Writer, r *pccev1alpha1.ProbeReport) err
 	if name == "" {
 		name = "auto"
 	}
-	fmt.Fprintf(w, "%s: %s\n", t.palette.info("Probe"), name)
+	fmt.Fprintf(w, "%s 🧪 %s: %s\n", t.tagInfo(), t.palette.info("Probe"), t.palette.accent(name))
 
 	multi := name == "auto" || len(r.Status.Probes) > 1
 	if multi {
 		if r.Status.Selected != "" {
-			fmt.Fprintf(w, "  Selected: %s\n", t.palette.success(r.Status.Selected))
+			fmt.Fprintf(w, "  %s 🎯 %s %s\n", t.tagSuccess(), t.palette.info("Selected:"), t.palette.success(r.Status.Selected))
 		} else if r.Status.Result != "" {
-			fmt.Fprintf(w, "  Result: %s\n", t.palette.failure(r.Status.Result))
+			fmt.Fprintf(w, "  %s ❌ %s %s\n", t.tagFailure(), t.palette.info("Result:"), t.palette.failure(r.Status.Result))
 		}
 		if len(r.Status.Probes) > 0 {
-			rows := make([][]string, 0, len(r.Status.Probes))
-			for _, p := range r.Status.Probes {
-				rows = append(rows, []string{p.Name, p.Status, p.Detail})
-			}
-			writeTable(w, "  ", rows)
+			writeTable(w, "  ", probeTableRows(t.palette, r.Status.Probes))
 		}
 		if r.Status.Cause != "" {
-			fmt.Fprintf(w, "  Cause: %s\n", r.Status.Cause)
+			fmt.Fprintf(w, "  %s 🧨 %s %s\n", t.tagFailure(), t.palette.failure("Cause:"), r.Status.Cause)
 		}
 		if r.Status.Hint != "" {
-			fmt.Fprintf(w, "  Hint: %s\n", r.Status.Hint)
+			fmt.Fprintf(w, "  %s 💡 %s %s\n", t.tagInfo(), t.palette.info("Hint:"), t.palette.softInfo(r.Status.Hint))
 		}
 	} else {
 		result := r.Status.Result
-		colored := result
+		icon := "⚠️"
+		resultTag := t.tagWarning()
+		colored := t.palette.warning(result)
 		switch result {
 		case "available":
+			icon = "✅"
+			resultTag = t.tagSuccess()
 			colored = t.palette.success(result)
 		case "unavailable", "error":
+			icon = "❌"
+			resultTag = t.tagFailure()
 			colored = t.palette.failure(result)
 		}
-		fmt.Fprintf(w, "  Result: %s\n", colored)
+		fmt.Fprintf(w, "  %s %s %s %s\n", resultTag, icon, t.palette.info("Result:"), colored)
 		if r.Status.Route != "" {
-			fmt.Fprintf(w, "  Route: %s\n", r.Status.Route)
+			fmt.Fprintf(w, "  %s 🛣️  %s %s\n", t.tagInfo(), t.palette.info("Route:"), t.palette.accent(r.Status.Route))
 		}
 		if r.Status.DurationMs > 0 {
-			fmt.Fprintf(w, "  Duration: %s\n", core.FormatDuration(time.Duration(r.Status.DurationMs)*time.Millisecond))
+			fmt.Fprintf(w, "  %s ⏱️  %s %s\n", t.tagInfo(), t.palette.info("Duration:"), t.palette.softInfo(core.FormatDuration(time.Duration(r.Status.DurationMs)*time.Millisecond)))
 		}
 		if r.Status.Evidence != "" {
-			fmt.Fprintf(w, "  Evidence: %s\n", r.Status.Evidence)
+			fmt.Fprintf(w, "  %s 📝 %s %s\n", t.tagSuccess(), t.palette.info("Evidence:"), t.palette.success(r.Status.Evidence))
 		}
 		if r.Status.Cause != "" {
-			fmt.Fprintf(w, "  Cause: %s\n", r.Status.Cause)
+			fmt.Fprintf(w, "  %s 🧨 %s %s\n", t.tagFailure(), t.palette.failure("Cause:"), r.Status.Cause)
 		}
 		if r.Status.Hint != "" {
-			fmt.Fprintf(w, "  Hint: %s\n", r.Status.Hint)
+			fmt.Fprintf(w, "  %s 💡 %s %s\n", t.tagInfo(), t.palette.info("Hint:"), t.palette.softInfo(r.Status.Hint))
 		}
 	}
 	return nil
 }
 
 func (t *textRenderer) renderPrimitiveList(w io.Writer, r *pccev1alpha1.PrimitiveListReport) error {
-	rows := [][]string{{"NAME", "ROUTES", "REQUIRES", "STATUS"}}
+	fmt.Fprintf(w, "%s 🧱 %s\n", t.tagInfo(), t.palette.info("Primitives"))
+	rows := [][]string{{t.palette.info("NAME"), t.palette.info("ROUTES"), t.palette.info("REQUIRES"), t.palette.info("STATUS")}}
 	for _, row := range r.Status.Primitives {
 		routes := strings.Join(row.Routes, " | ")
 		if routes == "" {
@@ -323,11 +522,23 @@ func (t *textRenderer) renderPrimitiveList(w io.Writer, r *pccev1alpha1.Primitiv
 		if requires == "" {
 			requires = "-"
 		}
-		status := row.Status
-		if row.Status == "unknown" && row.Detail != "" {
-			status = "unknown"
+		var statusCell string
+		switch strings.ToLower(row.Status) {
+		case "available":
+			statusCell = t.palette.success("[+] ✅ available")
+		case "unavailable":
+			statusCell = t.palette.failure("[-] ❌ unavailable")
+		case "error":
+			statusCell = t.palette.warning("[!] ⚠️ error")
+		default:
+			statusCell = t.palette.softInfo("[*] ❓ " + row.Status)
 		}
-		rows = append(rows, []string{row.Name, routes, requires, status})
+		rows = append(rows, []string{
+			t.palette.bold(row.Name),
+			t.palette.softInfo(routes),
+			t.palette.softInfo(requires),
+			statusCell,
+		})
 	}
 	writeTable(w, "", rows)
 	return nil
@@ -335,50 +546,73 @@ func (t *textRenderer) renderPrimitiveList(w io.Writer, r *pccev1alpha1.Primitiv
 
 func (t *textRenderer) renderPluginList(w io.Writer, r *pccev1alpha1.PluginListReport) error {
 	if len(r.Status.Plugins) == 0 {
-		fmt.Fprintln(w, "No plugins found.")
+		fmt.Fprintln(w, "📭 No plugins found.")
 		return nil
 	}
-	rows := [][]string{{"NAME", "KIND", "SOURCE", "STATUS"}}
+	fmt.Fprintf(w, "%s 🔌 %s\n", t.tagInfo(), t.palette.info("Plugins"))
+	rows := [][]string{{t.palette.info("NAME"), t.palette.info("KIND"), t.palette.info("SOURCE"), t.palette.info("STATUS")}}
 	for _, p := range r.Status.Plugins {
 		status := p.Status
+		var statusCell string
 		if p.Error != "" {
-			status = "invalid"
+			statusCell = t.palette.failure("[-] ❌ invalid")
+		} else if strings.EqualFold(status, "available") {
+			statusCell = t.palette.success("[+] ✅ " + status)
+		} else {
+			statusCell = t.palette.warning("[!] ⚠️ " + status)
 		}
-		rows = append(rows, []string{p.Name, p.Kind, p.Source, status})
+		kind := p.Kind
+		if kind == "builtin" {
+			kind = t.palette.softInfo("⚙️ builtin")
+		} else {
+			kind = t.palette.accent("🧩 " + kind)
+		}
+		rows = append(rows, []string{t.palette.bold(p.Name), kind, t.palette.softInfo(p.Source), statusCell})
 	}
 	writeTable(w, "", rows)
 	return nil
 }
 
 func (t *textRenderer) renderVersion(w io.Writer, r *pccev1alpha1.VersionReport) error {
-	fmt.Fprintf(w, "%s: %s\n", t.palette.info("Version"), r.Status.Version)
-	fmt.Fprintf(w, "  Go: %s\n", r.Status.GoVersion)
-	fmt.Fprintf(w, "  Platform: %s\n", r.Status.Platform)
+	fmt.Fprintf(w, "%s 📌 %s %s\n", t.tagInfo(), t.palette.info("Version:"), t.palette.accent(r.Status.Version))
+	fmt.Fprintf(w, "  %s 🐹 %s %s\n", t.tagInfo(), t.palette.info("Go:"), t.palette.softInfo(r.Status.GoVersion))
+	fmt.Fprintf(w, "  %s 🖥️  %s %s\n", t.tagInfo(), t.palette.info("Platform:"), t.palette.softInfo(r.Status.Platform))
 	if r.Status.GitCommit != "" {
-		fmt.Fprintf(w, "  Commit: %s\n", r.Status.GitCommit)
+		fmt.Fprintf(w, "  🔖 %s %s\n", t.palette.info("Commit:"), t.palette.softInfo(r.Status.GitCommit))
 	}
 	if r.Status.BuildDate != "" {
-		fmt.Fprintf(w, "  Built: %s\n", r.Status.BuildDate)
+		fmt.Fprintf(w, "  🗓️  %s %s\n", t.palette.info("Built:"), t.palette.softInfo(r.Status.BuildDate))
 	}
 	return nil
 }
 
 func (t *textRenderer) renderInjectorVerify(w io.Writer, r *pccev1alpha1.InjectorVerifyReport) error {
-	fmt.Fprintf(w, "%s: %s\n", t.palette.info("Injector"), r.Spec.Platform)
-	fmt.Fprintf(w, "  Size: %d bytes\n", r.Status.Size)
-	fmt.Fprintf(w, "  Marker offset: %d\n", r.Status.MarkerOffset)
-	fmt.Fprintf(w, "  Payload length: %d\n", r.Status.PayloadLength)
-	fmt.Fprintf(w, "  LOAD segments: %d\n", r.Status.LoadSegments)
-	if r.Status.ELFType != "" {
-		fmt.Fprintf(w, "  ELF type: %s\n", r.Status.ELFType)
+	fmt.Fprintf(w, "%s 🧩 %s: %s\n", t.tagInfo(), t.palette.info("Injector"), t.palette.accent(r.Spec.Platform))
+	for _, v := range r.Status.Variants {
+		fmt.Fprintf(w, "  %s 🔹 %s %s\n", t.tagInfo(), t.palette.info("Variant:"), t.palette.bold(v.Primitive))
+		fmt.Fprintf(w, "    %s 📏 %s %s\n", t.tagInfo(), t.palette.info("Size:"), t.palette.softInfo(fmt.Sprintf("%d bytes", v.Size)))
+		fmt.Fprintf(w, "    %s 📍 %s %s\n", t.tagInfo(), t.palette.info("Marker offset:"), t.palette.softInfo(fmt.Sprintf("%d", v.MarkerOffset)))
+		fmt.Fprintf(w, "    %s 💾 %s %s\n", t.tagInfo(), t.palette.info("Payload length:"), t.palette.softInfo(fmt.Sprintf("%d", v.PayloadLength)))
+		fmt.Fprintf(w, "    %s 🧱 %s %s\n", t.tagInfo(), t.palette.info("LOAD segments:"), t.palette.softInfo(fmt.Sprintf("%d", v.LoadSegments)))
+		if v.ELFType != "" {
+			fmt.Fprintf(w, "    %s 🏷️  %s %s\n", t.tagInfo(), t.palette.info("ELF type:"), t.palette.softInfo(v.ELFType))
+		}
+		if v.Valid {
+			fmt.Fprintf(w, "    %s ✅ %s %s\n", t.tagSuccess(), t.palette.info("Status:"), t.palette.success("valid"))
+		} else {
+			fmt.Fprintf(w, "    %s ❌ %s %s\n", t.tagFailure(), t.palette.info("Status:"), t.palette.failure("invalid"))
+			for _, e := range v.Errors {
+				fmt.Fprintf(w, "      %s ⛔ %s\n", t.tagFailure(), e)
+			}
+		}
 	}
 	fmt.Fprintln(w)
 	if r.Status.Valid {
-		fmt.Fprintf(w, "Status: %s\n", t.palette.success("valid"))
+		fmt.Fprintf(w, "%s ✅ %s %s\n", t.tagSuccess(), t.palette.info("Status:"), t.palette.success("valid"))
 	} else {
-		fmt.Fprintf(w, "Status: %s\n", t.palette.failure("invalid"))
+		fmt.Fprintf(w, "%s ❌ %s %s\n", t.tagFailure(), t.palette.info("Status:"), t.palette.failure("invalid"))
 		for _, e := range r.Status.Errors {
-			fmt.Fprintf(w, "  Error: %s\n", e)
+			fmt.Fprintf(w, "  %s ⛔ %s\n", t.tagFailure(), e)
 		}
 	}
 	return nil
@@ -389,8 +623,8 @@ func (t *textRenderer) renderDiagnostics(w io.Writer, diagnostics []string) {
 		return
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Diagnostics")
+	fmt.Fprintf(w, "%s 🔎 %s\n", t.tagInfo(), t.palette.info("Diagnostics"))
 	for _, d := range diagnostics {
-		fmt.Fprintf(w, "  %s\n", d)
+		fmt.Fprintf(w, "  • %s\n", t.palette.softInfo(d))
 	}
 }

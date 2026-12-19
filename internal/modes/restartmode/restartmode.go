@@ -36,7 +36,7 @@ func (m *Mode) Execute(ctx context.Context, req core.EscapeRequest, primitives *
 	// If the container has no usable linker and a runtime-created placeholder
 	// would not survive a container restart, route through loader-assisted exec
 	// instead of attempting a restart chain that would lose the placeholder.
-	linkerReports := targets.InspectLinkerCandidates(len(injector.Binary()))
+	linkerReports := targets.InspectLinkerCandidates(injector.MaxBinarySize())
 	if _, usable := targets.FindUsableLinker(linkerReports); !usable {
 		placeholderPersistent := false
 		if placeholder, ok := targets.FindPlaceholderCandidate(linkerReports); ok {
@@ -115,7 +115,7 @@ func (m *Mode) Execute(ctx context.Context, req core.EscapeRequest, primitives *
 	report.Spec.PrimitiveSelected = sel.Selected.Name()
 
 	bashPayload := payload.Bash(payload.Command(req.Command, req.AutoRestore))
-	patchedInjector, patchErr := injector.Patch(bashPayload)
+	patchedInjector, patchErr := injector.PatchForPrimitive(sel.Selected.Name(), bashPayload)
 	if patchErr != nil {
 		markAllSkipped(report.Status.Steps)
 		cause := "injector payload preparation failed"

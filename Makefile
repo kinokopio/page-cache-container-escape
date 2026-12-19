@@ -14,58 +14,68 @@ LD := $(shell command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld)
 endif
 endif
 
-CMD_DIR      := ./cmd/pcce
-INJECTOR_SRC := injector/injector.c
-INJECTOR_BIN := internal/injector/assets/linux_amd64/injector.bin
-PCCE_BIN     := pcce
+CMD_DIR       := ./cmd/pcce
+INJECTOR_SRC  := injector/injector.c
+INJECTOR_DIR  := internal/injector/assets/linux_amd64
+INJECTOR_DW   := $(INJECTOR_DIR)/injector_dirtywrap.bin
+INJECTOR_CF   := $(INJECTOR_DIR)/injector_copyfail.bin
+INJECTOR_BINS := $(INJECTOR_DW) $(INJECTOR_CF)
+TRIM_TOOL     := ./internal/injector/elftrim
+PCCE_BIN      := pcce
+GO_SOURCES    := $(shell find cmd internal pkg -type f -name '*.go')
 GO_BUILD_FLAGS ?= -trimpath -buildvcs=false
 GO_LDFLAGS     ?= -s -w
 
-.PHONY: all pcce pcce-debug verify check-artifacts clean
+.PHONY: all pcce-debug verify check-artifacts clean
 
-all: $(INJECTOR_BIN) $(PCCE_BIN)
+all: $(INJECTOR_BINS) $(PCCE_BIN)
 
-pcce: $(PCCE_BIN)
+$(INJECTOR_DIR)/injector_%.bin: $(INJECTOR_SRC) $(TRIM_TOOL)/main.go
+	@mkdir -p $(INJECTOR_DIR) injector
+	@case "$*" in \
+		dirtywrap) FLAG="-DINJECTOR_ONLY_DIRTYWRAP" ;; \
+		copyfail)  FLAG="-DINJECTOR_ONLY_COPYFAIL" ;; \
+		*) echo "unknown injector variant: $*"; exit 1 ;; \
+	esac; \
+	$(CC) -c -Os -fPIC -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -fno-ident -ffunction-sections -fdata-sections $$FLAG -o injector/injector_$*.o $(INJECTOR_SRC) && \
+	$(LD) -N -shared -nostdlib -e _start -s --gc-sections -o injector/injector_$*.raw injector/injector_$*.o && \
+	$(GO) run $(TRIM_TOOL) -in injector/injector_$*.raw -out $@ && \
+	rm -f injector/injector_$*.o injector/injector_$*.raw
 
-$(INJECTOR_BIN): $(INJECTOR_SRC)
-	mkdir -p $(dir $@)
-	@mkdir -p $(dir $(INJECTOR_SRC))
-	$(CC) -c -O2 -fPIC -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -o injector/injector.o $(INJECTOR_SRC)
-	$(LD) -N -shared -nostdlib -e _start -o $@ injector/injector.o
-	rm -f injector/injector.o
-
-$(PCCE_BIN): $(INJECTOR_BIN)
+$(PCCE_BIN): $(INJECTOR_BINS) $(GO_SOURCES) go.mod go.sum
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build $(GO_BUILD_FLAGS) -ldflags='$(GO_LDFLAGS)' -o $@ $(CMD_DIR)
 
-pcce-debug: $(INJECTOR_BIN)
+pcce-debug: $(INJECTOR_BINS) $(GO_SOURCES) go.mod go.sum
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -o $(PCCE_BIN) $(CMD_DIR)
 
 verify: | check-artifacts
 	@echo "[+] All artifact checks passed"
 
 check-artifacts:
-	@if [ ! -f $(INJECTOR_BIN) ]; then echo "[-] $(INJECTOR_BIN) not found; run 'make' first or provide a cross-compiled binary"; exit 1; fi
-	@echo "[*] Verifying $(INJECTOR_BIN)..."
 	@MARKER="PAGE_CACHE_INJECTOR_PAYLOAD_MARKER_V01"; \
-	OFF=$$(strings -t d $(INJECTOR_BIN) | grep "$$MARKER" | awk '{print $$1}'); \
-	if [ -z "$$OFF" ]; then echo "[-] FAIL: marker not found"; exit 1; fi; \
-	echo "    Marker offset: $$OFF"; \
-	SIZE=$$(wc -c < $(INJECTOR_BIN) | tr -d ' '); \
-	echo "    Binary size:   $$SIZE"; \
-	LEN_OFF=$$((OFF + $${#MARKER})); \
-	LEN_VAL=$$(od -An -tu8 -j$$LEN_OFF -N8 $(INJECTOR_BIN) | tr -d ' '); \
-	if [ "$$LEN_VAL" != "0" ]; then echo "[-] FAIL: payload len = $$LEN_VAL (expected 0)"; exit 1; fi; \
-	echo "    Payload len:   0 (ok)"; \
-	if command -v readelf >/dev/null 2>&1; then \
-		LOADS=$$(readelf -l $(INJECTOR_BIN) 2>/dev/null | grep -c LOAD); \
-		echo "    LOAD segments: $$LOADS"; \
-		if [ "$$LOADS" -ne 1 ]; then echo "[-] WARN: expected 1 LOAD segment, got $$LOADS"; fi; \
-	else \
-		echo "    (readelf not available, skipping ELF segment check)"; \
-	fi; \
-	if command -v file >/dev/null 2>&1; then \
-		printf "    ELF type:      "; file -b $(INJECTOR_BIN); \
-	fi
+	for BIN in $(INJECTOR_BINS); do \
+		if [ ! -f $$BIN ]; then echo "[-] $$BIN not found; run 'make' first"; exit 1; fi; \
+		echo "[*] Verifying $$BIN..."; \
+		OFF=$$(strings -t d $$BIN | grep "$$MARKER" | awk '{print $$1}'); \
+		if [ -z "$$OFF" ]; then echo "[-] FAIL: marker not found"; exit 1; fi; \
+		echo "    Marker offset: $$OFF"; \
+		SIZE=$$(wc -c < $$BIN | tr -d ' '); \
+		echo "    Binary size:   $$SIZE"; \
+		LEN_OFF=$$((OFF + $${#MARKER})); \
+		LEN_VAL=$$(od -An -tu8 -j$$LEN_OFF -N8 $$BIN | tr -d ' '); \
+		if [ "$$LEN_VAL" != "0" ]; then echo "[-] FAIL: payload len = $$LEN_VAL (expected 0)"; exit 1; fi; \
+		echo "    Payload len:   0 (ok)"; \
+		if command -v readelf >/dev/null 2>&1; then \
+			LOADS=$$(readelf -l $$BIN 2>/dev/null | grep -c LOAD); \
+			echo "    LOAD segments: $$LOADS"; \
+			if [ "$$LOADS" -ne 1 ]; then echo "[-] WARN: expected 1 LOAD segment, got $$LOADS"; fi; \
+		else \
+			echo "    (readelf not available, skipping ELF segment check)"; \
+		fi; \
+		if command -v file >/dev/null 2>&1; then \
+			printf "    ELF type:      "; file -b $$BIN; \
+		fi; \
+	done
 	@if [ ! -f $(PCCE_BIN) ]; then echo "[!] $(PCCE_BIN) not found; skipping pcce check"; else \
 		echo "[*] Verifying $(PCCE_BIN)..."; \
 		if command -v file >/dev/null 2>&1; then \
@@ -75,4 +85,4 @@ check-artifacts:
 	@echo "[+] Artifact checks complete"
 
 clean:
-	rm -f injector/injector.o $(INJECTOR_BIN) $(PCCE_BIN)
+	rm -f injector/injector*.o injector/injector*.raw $(INJECTOR_BINS) $(PCCE_BIN)

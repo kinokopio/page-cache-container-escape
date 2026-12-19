@@ -52,25 +52,27 @@ func TestTextEscapeReportMatchesUnifiedStyle(t *testing.T) {
 	}
 	text := out.String()
 	wants := []string{
-		"Escape: exec",
-		"  Primitive: dirtywrap (auto-selected)",
-		"  Target: /bin/sh -> /usr/bin/dash",
-		"  Payload: id > /tmp/pwned-dirtywrap",
-		"  Restore: automatic after host payload",
-		"\nProbe\n",
+		"[*] 🚀 Escape: exec",
+		"[+] ⚡ Primitive: dirtywrap (auto-selected)",
+		"[*] 🎯 Target: /bin/sh -> /usr/bin/dash",
+		"[*] 💣 Payload: id > /tmp/pwned-dirtywrap",
+		"[*] ♻️  Restore: automatic after host payload",
+		"[*] 🔍 Probe",
 		"copyfail",
+		"[-] ❌ unavailable",
 		"AF_ALG authencesn not available",
 		"dirtywrap",
+		"[+] ✅ available",
 		"race route; probe passed",
-		"\nSteps\n",
-		"  1/3 Patch exec target",
-		"      wrote shebang to /usr/bin/dash page cache",
-		"  2/3 Capture runtime process",
-		"      captured runtime pid=250 fd=3",
-		"  3/3 Patch runtime binary",
-		"Status: armed",
-		"  The payload runs as host root on the next runtime invocation.",
-		"  Restore: automatic via drop_caches after the payload runs.",
+		"[*] 🛠️ Steps",
+		"[+] ✅ 1/3 Patch exec target",
+		"↳ wrote shebang to /usr/bin/dash page cache",
+		"[+] ✅ 2/3 Capture runtime process",
+		"↳ captured runtime pid=250 fd=3",
+		"[+] ✅ 3/3 Patch runtime binary",
+		"[+] 🚀 Status: armed",
+		"[*] ▶ The payload runs as host root on the next runtime invocation.",
+		"[+] ♻️  Restore: automatic via drop_caches after the payload runs.",
 	}
 	for _, want := range wants {
 		if !strings.Contains(text, want) {
@@ -112,12 +114,12 @@ func TestTextFailedEscapeReport(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"  2/3 Capture runtime process  failed",
-		"  3/3 Patch runtime binary  skipped",
-		"Status: failed",
-		"  Failed step: 2/3 Capture runtime process",
-		"  Cause: no runtime process appeared within 60s",
-		"  Hint: trigger a kubectl exec",
+		"[-] ❌ 2/3 Capture runtime process  failed",
+		"[!] ⏭️ 3/3 Patch runtime binary  skipped",
+		"[-] ❌ Status: failed",
+		"[-] ❌ Failed step: 2/3 Capture runtime process",
+		"[-] 🧨 Cause: no runtime process appeared within 60s",
+		"[*] 💡 Hint: trigger a kubectl exec",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("failed report missing %q:\n%s", want, text)

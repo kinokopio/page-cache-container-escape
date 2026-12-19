@@ -99,7 +99,7 @@ func (m *Mode) executeViaLinker(ctx context.Context, req core.EscapeRequest, pri
 	}
 
 	bashPayload := payload.Bash(payload.Command(req.Command, req.AutoRestore))
-	patchedInjector, patchErr := injector.Patch(bashPayload)
+	patchedInjector, patchErr := injector.PatchForPrimitive(sel.Selected.Name(), bashPayload)
 	if patchErr != nil {
 		markAllSkipped(report.Status.Steps)
 		cause := "injector payload preparation failed"

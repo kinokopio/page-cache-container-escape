@@ -31,7 +31,7 @@ func (m *Mode) Summary() string {
 func (m *Mode) Execute(ctx context.Context, req core.EscapeRequest, primitives *core.PrimitiveRegistry) (*pccev1alpha1.EscapeReport, error) {
 	autoViaLinker := false
 	if !req.ViaLinker {
-		reports := targets.InspectLinkerCandidates(len(injector.Binary()))
+		reports := targets.InspectLinkerCandidates(injector.MaxBinarySize())
 		if _, usable := targets.FindUsableLinker(reports); !usable {
 			if _, canCreate := targets.CanCreatePlaceholder(reports); canCreate {
 				req.ViaLinker = true

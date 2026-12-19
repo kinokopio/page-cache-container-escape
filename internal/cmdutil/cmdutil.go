@@ -38,7 +38,7 @@ type Runtime struct {
 
 func NewRuntime(a *app.App, streams IOStreams, global *GlobalOptions) *Runtime {
 	if global == nil {
-		global = &GlobalOptions{Output: output.FormatText, Color: output.ColorAuto}
+		global = &GlobalOptions{Output: output.FormatText, Color: output.ColorAlways}
 	}
 	return &Runtime{App: a, Streams: streams, Global: global}
 }
