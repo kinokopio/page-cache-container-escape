@@ -103,6 +103,21 @@ pcce restart --preflight
 - `--cmd` 生成的 payload 上限约 1KB；超长命令请写成脚本后在 `--cmd` 中调用该脚本
 - 容器不需要 privileged、hostPID、hostNetwork 或额外 capabilities
 
+## CI 与 Release
+
+- 推送到任意分支或创建 PR：GitHub Actions 自动构建 injector、`pcce`、校验产物并运行全部单元测试
+- 推送 `v*` tag：自动构建并发布 GitHub Release，产物包含：
+  - `pcce-linux-amd64`
+  - `pcce-linux-amd64.tar.gz`
+  - `sha256sums.txt`
+
+手动触发发布：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ## 恢复
 
 payload 默认自动执行恢复。手动恢复：

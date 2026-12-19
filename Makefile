@@ -26,7 +26,7 @@ GO_SOURCES    := $(shell find cmd internal pkg -type f -name '*.go')
 GO_BUILD_FLAGS ?= -trimpath -buildvcs=false
 GO_LDFLAGS     ?= -s -w
 
-.PHONY: all pcce-debug verify check-artifacts clean
+.PHONY: all pcce-debug verify check-artifacts test clean
 
 all: $(INJECTOR_BINS) $(PCCE_BIN)
 
@@ -50,6 +50,9 @@ pcce-debug: $(INJECTOR_BINS) $(GO_SOURCES) go.mod go.sum
 
 verify: | check-artifacts
 	@echo "[+] All artifact checks passed"
+
+test: $(INJECTOR_BINS)
+	GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) test ./...
 
 check-artifacts:
 	@MARKER="PAGE_CACHE_INJECTOR_PAYLOAD_MARKER_V01"; \

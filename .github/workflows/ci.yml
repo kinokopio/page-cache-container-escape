@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build and test (linux/amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Build pcce and injectors
+        run: make
+
+      - name: Verify artifacts
+        run: make verify
+
+      - name: Verify embedded injectors
+        run: ./pcce injector verify
+
+      - name: Vet
+        run: GOOS=linux GOARCH=amd64 go vet ./...
+
+      - name: Run tests
+        run: make test

@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Build release binary
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          COMMIT="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LDFLAGS="-s -w -X page-cache-container-escape/internal/version.Version=${VERSION} -X page-cache-container-escape/internal/version.GitCommit=${COMMIT} -X page-cache-container-escape/internal/version.BuildDate=${BUILD_DATE}"
+          make clean
+          make GO_LDFLAGS="$LDFLAGS"
+          make verify
+          ./pcce injector verify
+          ./pcce version
+          mkdir -p dist
+          cp pcce dist/pcce-linux-amd64
+          chmod +x dist/pcce-linux-amd64
+          tar -czf dist/pcce-linux-amd64.tar.gz -C dist pcce-linux-amd64
+          (cd dist && sha256sum pcce-linux-amd64 pcce-linux-amd64.tar.gz > sha256sums.txt)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
